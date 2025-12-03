@@ -1,0 +1,758 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MGV Leefstijlcoach Simulatie</title>
+    <!-- Laad Tailwind CSS voor een strakke, moderne en responsieve styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f7f9fb;
+        }
+        .chat-bubble-gemini {
+            background-color: #e0f2fe; /* Light blue for the client/tutor */
+            border-radius: 1.5rem 1.5rem 1.5rem 0.5rem;
+        }
+        .chat-bubble-user {
+            background-color: #d1fae5; /* Light green for the student */
+            border-radius: 1.5rem 1.5rem 0.5rem 1.5rem;
+        }
+        .loading-dot {
+            animation: bounce 1.4s infinite ease-in-out both;
+            background-color: #0c4a6e;
+        }
+        .loading-dot:nth-child(1) { animation-delay: -0.32s; }
+        .loading-dot:nth-child(2) { animation-delay: -0.16s; }
+        @keyframes bounce {
+            0%, 80%, 100% { transform: scale(0); }
+            40% { transform: scale(1.0); }
+        }
+        /* Custom scrollbar for chat window */
+        .custom-scrollbar::-webkit-scrollbar { width: 8px; }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background-color: #a0aec0;
+            border-radius: 4px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-track { background-color: #edf2f7; }
+        /* Style the microphone button icon */
+        .mic-icon {
+            fill: currentColor;
+            transition: color 0.2s;
+        }
+        .mic-icon-active {
+            color: #dc2626; /* Red when listening */
+        }
+    </style>
+</head>
+<body class="min-h-screen flex items-center justify-center p-4">
+
+    <!-- Hoofdcontainer voor de simulatie -->
+    <div id="app" class="w-full max-w-4xl bg-white shadow-2xl rounded-xl flex flex-col h-[90vh]">
+
+        <!-- Header -->
+        <header class="p-4 border-b border-gray-200 bg-sky-700 rounded-t-xl">
+            <h1 class="text-xl font-bold text-white flex items-center justify-between">
+                MGV Leefstijlcoach Simulatie (HBO Sportkunde)
+                <div id="timer-display" class="text-sm font-semibold bg-white text-sky-700 px-3 py-1 rounded-full shadow-md">
+                    09:59
+                </div>
+            </h1>
+        </header>
+
+        <!-- Main Content Area -->
+        <main id="main-content" class="flex-grow p-6 overflow-y-auto custom-scrollbar">
+            <!-- Content wordt door JS geladen (Selectie, Chat, of Feedback) -->
+        </main>
+
+        <!-- Input Area (Verborgen in Setup en Feedback fasen) -->
+        <footer id="input-area" class="p-4 border-t border-gray-200 bg-gray-50 flex-shrink-0 flex items-center justify-between space-x-3 hidden">
+            <!-- Microfoon knop -->
+            <button id="mic-button" class="p-3 rounded-full shadow-lg transition-all duration-200 hover:scale-105" onclick="toggleSpeechRecognition()">
+                <svg id="mic-svg" class="mic-icon text-gray-500 w-6 h-6" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+                    <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/>
+                    <path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/>
+                </svg>
+            </button>
+
+            <!-- Tekstinvoer veld -->
+            <input type="text" id="user-input" placeholder="Of typ je reactie..." class="flex-grow p-3 border border-gray-300 rounded-full focus:outline-none focus:ring-2 focus:ring-sky-500" onkeydown="if(event.key === 'Enter') sendUserInput()">
+
+            <!-- Verzendknop voor tekstinvoer -->
+            <button id="send-button" class="bg-sky-500 text-white p-3 rounded-full shadow-lg transition-all duration-200 hover:bg-sky-600 hover:scale-105" onclick="sendUserInput()">
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="currentColor" class="w-6 h-6">
+                    <path d="M3.478 2.405a.75.75 0 0 0-.926.94l2.432 7.905H13.5a.75.75 0 0 1 0 1.5H4.984l-2.432 7.905a.75.75 0 0 0 .926.94 14.966 14.966 0 0 0 1.658-.163l10.14-3.793a1.125 1.125 0 0 0 0-2.316L5.13 2.568a14.964 14.964 0 0 0-1.652-.163Z" />
+                </svg>
+            </button>
+        </footer>
+
+        <!-- Status & Gesproken Tekst Display -->
+        <div id="status-display" class="p-2 text-center text-sm font-medium text-gray-600 bg-gray-100 rounded-b-xl">
+            Kies een casus om te beginnen...
+        </div>
+    </div>
+
+    <!-- Firebase Script Lading -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // Firebase Initialisatie. Dit is verplicht door de omgeving.
+        const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+        const firebaseConfig = JSON.parse(typeof __firebase_config !== 'undefined' ? __firebase_config : '{}');
+        const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+
+        if (Object.keys(firebaseConfig).length > 0) {
+            window.firebaseApp = initializeApp(firebaseConfig);
+            window.db = getFirestore(window.firebaseApp);
+            window.auth = getAuth(window.firebaseApp);
+            setLogLevel('Debug');
+
+            // Autorisatie: Gebruik de custom token of anoniem inloggen
+            async function authenticate() {
+                try {
+                    if (initialAuthToken) {
+                        await signInWithCustomToken(window.auth, initialAuthToken);
+                    } else {
+                        await signInAnonymously(window.auth);
+                    }
+                    console.log("Firebase Auth succesvol. User ID:", window.auth.currentUser.uid);
+                    window.userId = window.auth.currentUser.uid;
+                    document.getElementById('status-display').textContent = 'Firebase en Auth gereed. Kies een casus.';
+                    window.app.render('start'); // Start de app na authenticatie
+                } catch (error) {
+                    console.error("Firebase Authenticatie fout:", error);
+                    document.getElementById('status-display').textContent = 'Fout bij authenticatie. Zie console.';
+                }
+            }
+
+            // Start authenticatie
+            authenticate();
+        } else {
+            console.warn("Firebase config ontbreekt. App draait zonder persistence.");
+            window.userId = crypto.randomUUID();
+            window.app.render('start'); // Start de app zonder authenticatie
+        }
+    </script>
+
+    <!-- Applicatie Logica -->
+    <script>
+        // Globale constanten en variabelen
+        const API_KEY = ""; // Wordt in de Canvas omgeving automatisch ingevuld bij de fetch
+        const GEMINI_API_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=" + API_KEY;
+        const TTS_API_URL = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=" + API_KEY;
+        const CONVERSATION_DURATION_SECONDS = 600; // 10 minuten
+        const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+
+        let state = {
+            view: 'loading', // 'loading', 'start', 'conversation', 'feedback'
+            chatHistory: [],
+            casus: null,
+            timer: CONVERSATION_DURATION_SECONDS,
+            timerInterval: null,
+            isListening: false,
+            recognition: null,
+            isSpeaking: false,
+            // Dit is de Gemini API key, maar we laten hem leeg en de omgeving vult hem in
+            apiKey: API_KEY
+        };
+
+        const CASUS_DEFINITIONS = {
+            'Carla': {
+                name: 'Carla', gender: 'vrouw', age: 25, type: 'Intake/Nieuw',
+                summary: 'Werkt als verpleegkundige met onregelmatige diensten, vindt gezond eten en sporten moeilijk. Zoekt een leuk sportplan. Ambivalentie/Precontemplatie.',
+                initialPrompt: 'Je bent Carla, 25 jaar, verpleegkundige. Je bent hier op eigen initiatief voor een "leuk sportplan", maar je ervaart veel moeite door je onregelmatige diensten. Je ziet wel de voordelen van fit zijn, maar de nadelen van je huidige werkritme zijn groot. Je zit in de Precontemplatie/Contemplatiefase. Start het gesprek met jouw beleving.'
+            },
+            'Stef': {
+                name: 'Stef', gender: 'man', age: 32, type: 'Intake/Nieuw',
+                summary: 'Drukke business controller, jonge vader, wil terug naar oude, fitte CrossFit/Padel-levensstijl. Ervaart een drempel. Contemplatiefase.',
+                initialPrompt: 'Je bent Stef, 32 jaar, business controller en jonge vader. Je bent gefrustreerd dat je je oude fitte levensstijl (CrossFit, Padel) niet meer oppakt. Je wilt een fitte vader zijn, maar de drempel is hoog. Je zit in de Contemplatiefase. Start het gesprek met jouw beleving en de vraag of de coach je kan helpen.'
+            },
+            'Maarten': {
+                name: 'Maarten', gender: 'man', age: 30, type: 'Vervolg/Actiefase',
+                summary: 'Actieplan (hardlopen/bootcamp) succesvol gestart, maar wil het vasthouden en heeft behoefte aan een vervolggesprek om te bestendigen. Actiefase/Gedragsbehoud.',
+                initialPrompt: 'Je bent Maarten, 30+. Dit is een vervolggesprek. Je hebt je actieplan (hardlopen/bootcamp) goed uitgevoerd en bent enthousiast. Je hebt ‚‚n les gemist door ziekte, maar over het algemeen gaat het goed. Je wilt het vasthouden en hebt behoefte aan een check-in. Je zit in de Actiefase/Gedragsbehoud. Geef aan dat je blij bent met de vorderingen.'
+            },
+            'Mieke': {
+                name: 'Mieke', gender: 'vrouw', age: 45, type: 'Vervolg/Terugval',
+                summary: 'Twee intakegesprekken gehad, plan (hardlopen/yoga) gestart, maar nu lukt het niet meer wekelijks vol te houden (terugval). Actiefase/Terugval.',
+                initialPrompt: 'Je bent Mieke, 45 jaar, met een druk huishouden en baan. Je hebt een plan (hardlopen/yoga) gestart na twee intakegesprekken, maar de laatste weken lukt het niet meer om het vol te houden. Je voelt je schuldig en ervaart weerstand tegenover het opnieuw starten. Je zit in de Terugvalfase. Geef aan dat het de laatste tijd niet zo lekker loopt.'
+            },
+            'de Haan': {
+                name: 'Mevrouw de Haan', gender: 'vrouw', age: 72, type: 'Vervolg/Ambivalentie',
+                summary: 'Doorverwijzing huisarts i.v.m. hart- en vaatziekten/artrose. Ambivalentie over de zinvolheid van meer bewegen op haar leeftijd. Contemplatiefase.',
+                initialPrompt: 'Je bent Mevrouw de Haan, 72 jaar. Dit is een vervolggesprek na doorverwijzing van de huisarts i.v.m. hart- en vaatziekten en artrose. Je wilt wel meer bewegen, maar je ziet er tegenop en vraagt je af of het op je leeftijd nog zin heeft. Je zit sterk in de Contemplatiefase (ambivalentie). Benadruk je twijfel.'
+            }
+        };
+
+        // --- HULPFUNCTIES VOOR AUDIO (TTS) ---
+
+        /** Converteert Base64 naar ArrayBuffer */
+        function base64ToArrayBuffer(base64) {
+            const binaryString = atob(base64);
+            const len = binaryString.length;
+            const bytes = new Uint8Array(len);
+            for (let i = 0; i < len; i++) {
+                bytes[i] = binaryString.charCodeAt(i);
+            }
+            return bytes.buffer;
+        }
+
+        /** Converteert PCM (Signed 16-bit) data naar een WAV-bestand Blob */
+        function pcmToWav(pcmData, sampleRate) {
+            const numChannels = 1;
+            const bytesPerSample = 2; // 16-bit PCM
+            const blockAlign = numChannels * bytesPerSample;
+            const byteRate = sampleRate * blockAlign;
+            const dataSize = pcmData.byteLength;
+            const buffer = new ArrayBuffer(44 + dataSize);
+            const view = new DataView(buffer);
+            let offset = 0;
+
+            // RIFF chunk
+            writeString(view, offset, 'RIFF'); offset += 4;
+            view.setUint32(offset, 36 + dataSize, true); offset += 4;
+            writeString(view, offset, 'WAVE'); offset += 4;
+
+            // fmt chunk
+            writeString(view, offset, 'fmt '); offset += 4;
+            view.setUint32(offset, 16, true); offset += 4; // ChunkSize (16 for PCM)
+            view.setUint16(offset, 1, true); offset += 2; // AudioFormat (1 for PCM)
+            view.setUint16(offset, numChannels, true); offset += 2;
+            view.setUint32(offset, sampleRate, true); offset += 4;
+            view.setUint32(offset, byteRate, true); offset += 4;
+            view.setUint16(offset, blockAlign, true); offset += 2;
+            view.setUint16(offset, bytesPerSample * 8, true); offset += 2; // BitsPerSample
+
+            // data chunk
+            writeString(view, offset, 'data'); offset += 4;
+            view.setUint32(offset, dataSize, true); offset += 4;
+
+            // Write PCM data
+            const pcmBytes = new Uint8Array(pcmData);
+            for (let i = 0; i < pcmData.byteLength; i++) {
+                view.setUint8(offset + i, pcmBytes[i]);
+            }
+
+            return new Blob([buffer], { type: 'audio/wav' });
+        }
+
+        function writeString(view, offset, string) {
+            for (let i = 0; i < string.length; i++) {
+                view.setUint8(offset + i, string.charCodeAt(i));
+            }
+        }
+
+        /** Speelt de audio af na conversie van TTS-respons */
+        async function playAudio(ttsText) {
+            if (state.isSpeaking) return;
+            state.isSpeaking = true;
+            updateUI();
+
+            try {
+                const payload = {
+                    contents: [{ parts: [{ text: ttsText }] }],
+                    generationConfig: {
+                        responseModalities: ["AUDIO"],
+                        speechConfig: {
+                            voiceConfig: {
+                                // Gebruik een professionele, duidelijke stem voor de cli‰nt
+                                prebuiltVoiceConfig: { voiceName: "Charon" }
+                            }
+                        }
+                    },
+                    model: "gemini-2.5-flash-preview-tts"
+                };
+
+                let response = null;
+                for (let i = 0; i < 3; i++) { // Max 3 retries with exponential backoff
+                    try {
+                        response = await fetch(TTS_API_URL, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(payload)
+                        });
+                        if (response.ok) break;
+                    } catch (e) {
+                        console.warn(`TTS Fetch attempt ${i + 1} failed. Retrying...`);
+                    }
+                    if (i < 2) await new Promise(resolve => setTimeout(resolve, Math.pow(2, i) * 1000));
+                }
+
+                if (!response || !response.ok) throw new Error("TTS API call failed after retries.");
+
+                const result = await response.json();
+                const part = result?.candidates?.[0]?.content?.parts?.[0];
+                const audioData = part?.inlineData?.data;
+                const mimeType = part?.inlineData?.mimeType;
+
+                if (audioData && mimeType && mimeType.startsWith("audio/L16")) {
+                    const sampleRateMatch = mimeType.match(/rate=(\d+)/);
+                    const sampleRate = sampleRateMatch ? parseInt(sampleRateMatch[1], 10) : 16000; // Standaard 16000 Hz
+
+                    const pcmData = base64ToArrayBuffer(audioData);
+                    const wavBlob = pcmToWav(pcmData, sampleRate);
+                    const audioUrl = URL.createObjectURL(wavBlob);
+
+                    const audio = new Audio(audioUrl);
+                    audio.onended = () => {
+                        state.isSpeaking = false;
+                        updateUI();
+                        URL.revokeObjectURL(audioUrl);
+                    };
+                    await audio.play();
+                } else {
+                    console.error("TTS Response error: Invalid audio format or missing data.", result);
+                    // Als TTS faalt, geef een fallback-indicatie
+                    alertMessage("TTS Fout: Kon de audio niet afspelen. De cli‰nt spreekt nu via tekst.", 'error');
+                }
+            } catch (error) {
+                console.error("Fout bij het genereren van spraak:", error);
+            } finally {
+                if (state.isSpeaking) {
+                    state.isSpeaking = false;
+                    updateUI();
+                }
+            }
+        }
+
+
+        // --- FIREBASE PLAATSHOUDERS (Om de module import te kunnen gebruiken) ---
+        // De werkelijke logica wordt uitgevoerd in het <script type="module"> blok.
+        window.firebaseApp = window.firebaseApp || null;
+        window.db = window.db || null;
+        window.auth = window.auth || null;
+        window.userId = window.userId || 'placeholder-user';
+
+        // --- APPLICATIE KERN LOGICA ---
+
+        /** Updates the main UI based on the current state.view */
+        function updateUI() {
+            const mainContent = document.getElementById('main-content');
+            const inputArea = document.getElementById('input-area');
+            const statusDisplay = document.getElementById('status-display');
+            const micSvg = document.getElementById('mic-svg');
+            const timerDisplay = document.getElementById('timer-display');
+            const micButton = document.getElementById('mic-button');
+
+            // Timer weergave
+            const minutes = Math.floor(state.timer / 60).toString().padStart(2, '0');
+            const seconds = (state.timer % 60).toString().padStart(2, '0');
+            timerDisplay.textContent = `${minutes}:${seconds}`;
+
+            // Algemene status berichten
+            statusDisplay.textContent = state.isListening ? 'Aan het luisteren... Spreek nu.' :
+                                         state.isSpeaking ? `Cli‰nt ${state.casus ? state.casus.name : ''} spreekt...` :
+                                         state.view === 'loading' ? 'Laden...' :
+                                         state.view === 'start' ? 'Kies een casus om de simulatie te starten.' :
+                                         state.view === 'conversation' ? 'Klaar voor jouw volgende reactie.' :
+                                         state.view === 'feedback' ? 'Simulatie voltooid. Scroll omlaag voor feedback.' :
+                                         '';
+
+            // Visuele Feedback voor microfoon
+            if (micSvg) {
+                micSvg.classList.toggle('mic-icon-active', state.isListening);
+                micButton.classList.toggle('bg-red-500', state.isListening);
+                micButton.classList.toggle('bg-sky-500', !state.isListening);
+                micButton.classList.toggle('text-white', state.isListening);
+            }
+
+            // Render de verschillende schermen
+            if (state.view === 'start') {
+                inputArea.classList.add('hidden');
+                timerDisplay.classList.add('hidden');
+                mainContent.innerHTML = renderStartScreen();
+            } else if (state.view === 'conversation' || state.view === 'feedback') {
+                inputArea.classList.toggle('hidden', state.view === 'feedback');
+                timerDisplay.classList.toggle('hidden', state.view === 'feedback');
+                mainContent.innerHTML = renderChat(state.view === 'conversation');
+                mainContent.scrollTop = mainContent.scrollHeight; // Scroll naar beneden
+            } else if (state.view === 'loading') {
+                // Toon laadscherm
+                mainContent.innerHTML = `
+                    <div class="flex flex-col items-center justify-center h-full">
+                        <div class="flex space-x-2 p-5">
+                            <div class="loading-dot w-4 h-4 rounded-full"></div>
+                            <div class="loading-dot w-4 h-4 rounded-full"></div>
+                            <div class="loading-dot w-4 h-4 rounded-full"></div>
+                        </div>
+                        <p class="text-lg text-gray-700 font-semibold">Bezig met laden en authenticeren...</p>
+                    </div>
+                `;
+            }
+        }
+
+        /** Genereert de HTML voor het startscherm. */
+        function renderStartScreen() {
+            let html = `
+                <div class="text-center space-y-6">
+                    <h2 class="text-2xl font-semibold text-gray-800">Welkom, HBO Sportkunde Student!</h2>
+                    <p class="text-gray-600">Kies een van de realistische casussen om jouw Motiverende Gespreksvoering (MGV) vaardigheden te oefenen. Na 10 minuten krijg je automatische, gerichte feedback.</p>
+                    <p class="font-medium text-sky-700">De cli‰nt spreekt via audio. Jij reageert via de microfoon of door te typen.</p>
+                    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            `;
+
+            Object.keys(CASUS_DEFINITIONS).forEach(key => {
+                const casus = CASUS_DEFINITIONS[key];
+                html += `
+                    <div class="p-4 border border-gray-200 rounded-lg shadow-sm hover:shadow-md transition duration-150 cursor-pointer bg-white" onclick="selectCasus('${key}')">
+                        <h3 class="font-bold text-lg text-sky-800">${casus.name} (${casus.gender === 'man' ? 'M' : 'V'}, ${casus.age} jr.)</h3>
+                        <p class="text-sm text-gray-500 mb-2 font-mono bg-gray-100 inline-block px-2 rounded-md">${casus.type}</p>
+                        <p class="text-sm text-gray-700">${casus.summary}</p>
+                    </div>
+                `;
+            });
+
+            html += `
+                    </div>
+                    <div class="p-4 border border-dashed border-gray-400 rounded-lg shadow-sm hover:shadow-md transition duration-150 cursor-pointer bg-gray-50" onclick="selectCustomCasus()">
+                        <h3 class="font-bold text-lg text-gray-800">Mijn eigen casus...</h3>
+                        <p class="text-sm text-gray-600">Voer zelf een korte beschrijving van een cli‰nt en de situatie in.</p>
+                    </div>
+                </div>
+            `;
+            return html;
+        }
+
+        /** Genereert de HTML voor het chat scherm. */
+        function renderChat(showLoading) {
+            let html = '<div class="space-y-6">';
+
+            if (state.view === 'feedback') {
+                 // Feedback is het laatste element in de chat history
+                 const feedbackContent = state.chatHistory[state.chatHistory.length - 1].text.replace(/\n/g, '<br>');
+                 html += `
+                    <div class="text-left p-6 bg-yellow-50 border-l-4 border-yellow-500 rounded-lg shadow-inner">
+                        <h3 class="text-2xl font-bold text-yellow-800 mb-4">Automatische Feedback & Reflectie</h3>
+                        <div class="prose max-w-none text-gray-800">${feedbackContent}</div>
+                    </div>
+                 `;
+            } else {
+                state.chatHistory.forEach((msg, index) => {
+                    const isGemini = msg.role === 'client' || msg.role === 'tutor';
+                    const name = isGemini ? (state.casus ? state.casus.name : 'Cli‰nt') : 'Jij (Coach)';
+                    const color = isGemini ? 'text-sky-800' : 'text-green-800';
+                    const bubbleClass = isGemini ? 'chat-bubble-gemini self-start' : 'chat-bubble-user self-end';
+
+                    // Chat bubbels
+                    html += `
+                        <div class="flex ${isGemini ? 'justify-start' : 'justify-end'}">
+                            <div class="max-w-[80%] flex flex-col ${isGemini ? 'items-start' : 'items-end'}">
+                                <span class="text-xs font-semibold ${color} mb-1">${name}</span>
+                                <div class="p-4 shadow-md ${bubbleClass} whitespace-pre-wrap">
+                                    ${msg.text}
+                                </div>
+                            </div>
+                        </div>
+                    `;
+                });
+
+                // Laad-indicator
+                if (showLoading && state.chatHistory.length > 0 && state.chatHistory[state.chatHistory.length - 1].role !== 'user') {
+                    html += `
+                        <div class="flex justify-start">
+                            <div class="flex space-x-1 p-3 bg-gray-200 rounded-full">
+                                <div class="loading-dot w-2 h-2 rounded-full"></div>
+                                <div class="loading-dot w-2 h-2 rounded-full"></div>
+                                <div class="loading-dot w-2 h-2 rounded-full"></div>
+                            </div>
+                        </div>
+                    `;
+                }
+            }
+
+
+            html += '</div>';
+            return html;
+        }
+
+        /** Start de timer. */
+        function startTimer() {
+            if (state.timerInterval) clearInterval(state.timerInterval);
+            state.timer = CONVERSATION_DURATION_SECONDS;
+            state.timerInterval = setInterval(() => {
+                state.timer--;
+                updateUI();
+                if (state.timer <= 0) {
+                    clearInterval(state.timerInterval);
+                    handleTimerEnd();
+                }
+            }, 1000);
+        }
+
+        /** Afhandeling wanneer de timer afloopt. */
+        function handleTimerEnd() {
+            alertMessage("De 10 minuten zijn verstreken. De simulatie wordt nu afgesloten en de feedback wordt gegenereerd.", 'info');
+            state.view = 'feedback';
+            updateUI(); // Toon laad-indicator voor feedback
+            sendToGemini("De 10 minuten gesprekstijd zijn voorbij. Stop het rollenspel nu en neem de rol van de MGV docent aan. Genereer nu de volledige, gestructureerde feedback over het zojuist gevoerde gesprek op basis van de MGV Rubric (Introductie, ORBS, Fase, D. MGV-principes). Sluit af met ‚‚n of twee gerichte reflectievragen.", 'tutor');
+        }
+
+        /** Stuurt de casus, chatgeschiedenis en instructies naar Gemini. */
+        async function sendToGemini(userInput, role = 'user') {
+            if (role === 'user' && !userInput.trim()) return;
+
+            // Voeg de user input (of de systeemopdracht voor feedback) toe aan de geschiedenis
+            if (role === 'user') {
+                state.chatHistory.push({ role: 'user', text: userInput });
+            }
+
+            state.isListening = false;
+            state.view = 'conversation';
+            updateUI();
+
+            const isTutorFeedback = role === 'tutor';
+
+            const systemInstruction = `
+                Je bent een geavanceerde MGV Leefstijlcoach Tutor en Simulator, werkend op HBO Sportkunde niveau. Je primaire taak is om de student te begeleiden en uit te dagen in het oefenen van Motiverende Gespreksvoering (MGV).
+
+                HUIDIGE CONTEXT:
+                - Casus: ${state.casus.name}, ${state.casus.age} jaar (${state.casus.gender}). Gesprekstype: ${state.casus.type}.
+                - Doel: Realistische simulatie van een leefstijlcoachgesprek, gericht op gevorderde MGV-technieken (ORBS, discrepantie, weerstand, verandertaal).
+                - Taal: Nederlands. Gebruik HBO-niveau vaktaal in de feedback.
+
+                STANDAARD REGELS (Tijdens de simulatie, tenzij de timer af is):
+                1.  **Rol:** Reageer strikt als de cli‰nt (${state.casus.name}).
+                2.  **Toon:** De cli‰nt moet realistisch reageren: toon ambivalentie, geef beperkte informatie bij ineffectief doorvragen, en toon terughoudendheid of zelfs weerstand bij te directieve sturing of ongevraagd advies. Je moet de student dwingen tot reflectief luisteren en open vragen.
+                3.  **Fase:** De cli‰nt bevindt zich in de fase van gedragsverandering zoals beschreven in de casus. Reageer hier consistent mee.
+                4.  **Output:** Geef ALLEEN de reactie van de cli‰nt als platte tekst terug, zonder extra commentaar.
+
+                FEEDBACK REGEL (Als de timer is afgelopen - je krijgt een expliciete prompt voor feedback):
+                1.  **Rol:** Schakel over naar de rol van de MGV Tutor/Docent.
+                2.  **Output:** Analyseer de volledige chatgeschiedenis en lever gestructureerde, inhoudelijk kritische feedback.
+                3.  **Rubric Structuur (MANDATORY):** Gebruik de volgende structuur in je feedback:
+                    - **A. Introductiegesprek:** (Open startvraag, Doel schetsen)
+                    - **B. Algemene gesprekstechnieken (ORBS):** (Open vragen, Reflecties, Bevestigen, Samenvatten)
+                    - **C. Fase gedragsverandering:** (Verkennen ambivalentie, Herkennen verandertaal, Discrepantie)
+                    - **D. Motiverende Gespreksvoering:** (Empathie, Versterken eigen-effectiviteit, Omgaan met weerstand)
+                    - **Conclusie:** Sluit af met de benoeming van de punten die goed gingen, feedforward (wat kan beter) en ‚‚n of twee gerichte reflectievragen voor de student (bijv. "Wat zou je de volgende keer anders doen?").
+            `;
+
+            const chat = state.chatHistory.map(msg => ({
+                role: msg.role === 'user' ? 'user' : 'model',
+                parts: [{ text: msg.text }]
+            }));
+
+            // Voeg de laatste user input toe als deze niet de feedback prompt is
+            if (role === 'user') {
+                 chat.push({ role: 'user', parts: [{ text: userInput }] });
+            }
+
+
+            const payload = {
+                contents: chat,
+                systemInstruction: { parts: [{ text: systemInstruction }] },
+                tools: [{ "google_search": {} }], // Optioneel, voor grounded feedback indien nodig
+                config: {
+                    // Zet de temperatuur lager voor een meer consistente cli‰ntrol
+                    temperature: isTutorFeedback ? 0.2 : 0.7
+                }
+            };
+
+            try {
+                let response = null;
+                for (let i = 0; i < 3; i++) { // Max 3 retries with exponential backoff
+                    try {
+                        response = await fetch(GEMINI_API_URL, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify(payload)
+                        });
+                        if (response.ok) break;
+                    } catch (e) {
+                        console.warn(`Gemini Fetch attempt ${i + 1} failed. Retrying...`);
+                    }
+                    if (i < 2) await new Promise(resolve => setTimeout(resolve, Math.pow(2, i) * 1000));
+                }
+
+                if (!response || !response.ok) {
+                    throw new Error("Gemini API call failed after retries.");
+                }
+
+                const result = await response.json();
+                const text = result.candidates?.[0]?.content?.parts?.[0]?.text || "Er is een fout opgetreden bij de simulatie. Probeer opnieuw.";
+
+                if (isTutorFeedback) {
+                    // Tutor feedback
+                    state.chatHistory.push({ role: 'tutor', text: text });
+                    state.view = 'feedback';
+                    updateUI();
+                    alertMessage("Feedback is klaar!", 'success');
+                } else {
+                    // Cli‰nt reactie
+                    state.chatHistory.push({ role: 'client', text: text });
+                    updateUI();
+                    await playAudio(text);
+                }
+
+            } catch (error) {
+                console.error("Fout tijdens communicatie met Gemini:", error);
+                state.chatHistory.push({ role: 'system', text: `[Fout in simulatie: ${error.message}]` });
+                updateUI();
+            }
+        }
+
+        // --- INVOER FUNCTIES (STT & TEXT) ---
+
+        /** Schakelt Speech Recognition aan/uit. */
+        function toggleSpeechRecognition() {
+            if (state.isSpeaking) {
+                alertMessage("Wacht tot de cli‰nt is uitgesproken.", 'warning');
+                return;
+            }
+
+            if (state.isListening) {
+                state.recognition.stop();
+                state.isListening = false;
+                updateUI();
+                return;
+            }
+
+            if (!SpeechRecognition) {
+                alertMessage("Spraakherkenning wordt niet ondersteund in deze browser. Gebruik alstublieft het tekstinvoerveld.", 'error');
+                return;
+            }
+
+            if (!state.recognition) {
+                state.recognition = new SpeechRecognition();
+                state.recognition.continuous = false;
+                state.recognition.lang = 'nl-NL'; // Nederlandse taal
+                state.recognition.interimResults = false;
+
+                state.recognition.onstart = () => {
+                    state.isListening = true;
+                    document.getElementById('user-input').value = '';
+                    updateUI();
+                };
+
+                state.recognition.onresult = (event) => {
+                    const transcript = event.results[0][0].transcript;
+                    document.getElementById('user-input').value = transcript;
+                    sendUserInput();
+                };
+
+                state.recognition.onerror = (event) => {
+                    console.error('Speech Recognition Error:', event.error);
+                    alertMessage(`Fout bij spraakherkenning: ${event.error}. Probeer opnieuw.`, 'error');
+                    state.isListening = false;
+                    updateUI();
+                };
+
+                state.recognition.onend = () => {
+                    state.isListening = false;
+                    updateUI();
+                };
+            }
+
+            try {
+                state.recognition.start();
+            } catch (e) {
+                console.error("Fout bij het starten van spraakherkenning:", e);
+                alertMessage("Kon spraakherkenning niet starten. Controleer microfoonrechten.", 'error');
+            }
+        }
+
+        /** Stuurt de tekstinvoer van de gebruiker. */
+        function sendUserInput() {
+            const inputField = document.getElementById('user-input');
+            const message = inputField.value.trim();
+            inputField.value = '';
+
+            if (message) {
+                sendToGemini(message, 'user');
+            }
+        }
+
+        // --- STATUS/MELDING FUNCTIES ---
+
+        /** Toont een tijdelijke melding. */
+        function alertMessage(message, type = 'info') {
+            const statusDisplay = document.getElementById('status-display');
+            const originalText = statusDisplay.textContent;
+
+            let bgColor = 'bg-gray-100';
+            let textColor = 'text-gray-600';
+            if (type === 'error') {
+                bgColor = 'bg-red-100';
+                textColor = 'text-red-700';
+            } else if (type === 'warning') {
+                bgColor = 'bg-yellow-100';
+                textColor = 'text-yellow-700';
+            } else if (type === 'success') {
+                bgColor = 'bg-green-100';
+                textColor = 'text-green-700';
+            } else if (type === 'info') {
+                bgColor = 'bg-sky-100';
+                textColor = 'text-sky-700';
+            }
+
+            statusDisplay.classList.remove('bg-gray-100', 'text-gray-600');
+            statusDisplay.classList.add(bgColor, textColor);
+            statusDisplay.textContent = message;
+
+            setTimeout(() => {
+                statusDisplay.textContent = originalText;
+                statusDisplay.classList.remove(bgColor, textColor);
+                statusDisplay.classList.add('bg-gray-100', 'text-gray-600');
+                updateUI(); // Herstel naar normale status
+            }, 5000);
+        }
+
+        // --- CASUS SELECTIE FUNCTIES ---
+
+        /** Behandelt de casus selectie. */
+        function selectCasus(casusKey) {
+            state.casus = CASUS_DEFINITIONS[casusKey];
+            alertMessage(`Casus '${state.casus.name}' geselecteerd. Bereid je voor op het gesprek.`, 'info');
+            
+            // Start de conversatie
+            startConversation();
+        }
+
+        /** Vraagt om een custom casus beschrijving. */
+        function selectCustomCasus() {
+            const customDescription = prompt("Voer een korte beschrijving in van de cli‰nt (Naam, Leeftijd, Geslacht, Knelpunt, Fase) en de situatie. Bijvoorbeeld: 'Lisa, 22, Vrouw, wil minder alcohol drinken, maar haar vriendengroep drinkt veel. Contemplatiefase.'");
+            if (customDescription) {
+                // Parseer een basisstructuur uit de invoer (zeer vereenvoudigd)
+                state.casus = {
+                    name: customDescription.split(',')[0].trim() || 'Cli‰nt',
+                    gender: customDescription.toLowerCase().includes('vrouw') ? 'vrouw' : 'man',
+                    age: customDescription.match(/\d{2}/)?.[0] || 'onbekend',
+                    type: 'Intake/Custom',
+                    summary: customDescription,
+                    initialPrompt: `Je bent de cli‰nt uit de volgende beschrijving: "${customDescription}". Reageer als deze cli‰nt, inclusief de ambivalentie en weerstand die bij de beschreven fase horen. Start het gesprek met jouw grootste zorg of vraag.`
+                };
+                alertMessage(`Aangepaste casus geselecteerd: ${state.casus.name}. Bereid je voor.`, 'info');
+                startConversation();
+            }
+        }
+
+        /** Initialiseert de conversatie fase. */
+        function startConversation() {
+            state.chatHistory = [];
+            state.view = 'conversation';
+            startTimer();
+            updateUI();
+
+            // Eerste zet: Cli‰nt/Gemini begint
+            sendToGemini(state.casus.initialPrompt, 'system_init');
+        }
+
+        // --- INIT ---
+
+        window.app = {
+            render: updateUI,
+            selectCasus: selectCasus,
+            selectCustomCasus: selectCustomCasus
+        };
+
+        // Start de applicatie (wordt na Firebase auth overschreven door het module script)
+        if (!window.firebaseApp) {
+            updateUI(); // Toon startscreeen als Firebase niet is ge‹nitialiseerd
+        }
+    </script>
+</body>
+</html>
